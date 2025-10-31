@@ -6,6 +6,10 @@ using SharpDX.DirectInput;
 
 class Program
 {
+    static int currentThrottle = 0;
+    static int currentBrake = 0;
+    static int currentSteering = 32767;
+
     static async Task Main(string[] args)
     {
         bool useKeyboard = args.Length > 0 && args[0].ToLower() == "keyboard";
@@ -41,6 +45,7 @@ class Program
         listener.Prefixes.Add("http://localhost:8080/");
         listener.Start();
         Console.WriteLine("WebSocket server started on ws://localhost:8080/");
+        Console.WriteLine("Static file server started on http://localhost:8080/");
 
         while (true)
         {
@@ -50,6 +55,10 @@ class Program
                 var wsContext = await context.AcceptWebSocketAsync(null);
                 var ws = wsContext.WebSocket;
                 _ = HandleClient(ws, joysticks, keyboard, useKeyboard);
+            }
+            else if (context.Request.HttpMethod == "GET")
+            {
+                await ServeFile(context);
             }
             else
             {
@@ -68,23 +77,62 @@ class Program
             {
                 keyboard.Poll();
                 var state = keyboard.GetCurrentState();
-                // Map keys: W throttle up, S down, A steer left, D right, Space brake
-                int steering = 32767; // center
-                if (state.IsPressed(Key.A)) steering -= 10000;
-                if (state.IsPressed(Key.D)) steering += 10000;
-                inputs["steering"] = Math.Clamp(steering, 0, 65535);
+                // Map keys: W throttle up, S down, A steer left, D right, Space/S brake
+                // Damping: gradually increase/decrease values
+                int increment = 2000; // adjust for ramp speed
 
-                int throttle = 0;
-                if (state.IsPressed(Key.W)) throttle = 65535;
-                inputs["throttle"] = throttle;
+                if (state.IsPressed(Key.W))
+                {
+                    currentThrottle = Math.Min(65535, currentThrottle + increment);
+                }
+                else
+                {
+                    currentThrottle = Math.Max(0, currentThrottle - increment);
+                }
 
-                int brake = 0;
-                if (state.IsPressed(Key.Space)) brake = 65535;
-                inputs["brake"] = brake;
+                if (state.IsPressed(Key.A))
+                {
+                    currentSteering = Math.Max(0, currentSteering - increment);
+                }
+                else if (state.IsPressed(Key.D))
+                {
+                    currentSteering = Math.Min(65535, currentSteering + increment);
+                }
+                else
+                {
+                    // Center steering
+                    if (currentSteering < 32767)
+                        currentSteering = Math.Min(32767, currentSteering + increment);
+                    else if (currentSteering > 32767)
+                        currentSteering = Math.Max(32767, currentSteering - increment);
+                }
 
-                inputs["wheel_buttons"] = new bool[10]; // dummy
+                if (state.IsPressed(Key.Space) || state.IsPressed(Key.S))
+                {
+                    currentBrake = Math.Min(65535, currentBrake + increment);
+                }
+                else
+                {
+                    currentBrake = Math.Max(0, currentBrake - increment);
+                }
 
-                Console.WriteLine($"Keyboard - Steering: {inputs["steering"]}, Throttle: {inputs["throttle"]}, Brake: {inputs["brake"]}");
+                inputs["steering"] = currentSteering;
+                inputs["throttle"] = currentThrottle;
+                inputs["brake"] = currentBrake;
+
+                bool[] buttons = new bool[10];
+                if (state.IsPressed(Key.D1)) buttons[0] = true;
+                if (state.IsPressed(Key.D2)) buttons[1] = true;
+                if (state.IsPressed(Key.D3)) buttons[2] = true;
+                if (state.IsPressed(Key.D4)) buttons[3] = true;
+                if (state.IsPressed(Key.D5)) buttons[4] = true;
+                if (state.IsPressed(Key.D6)) buttons[5] = true;
+                if (state.IsPressed(Key.D7)) buttons[6] = true;
+                if (state.IsPressed(Key.D8)) buttons[7] = true;
+                if (state.IsPressed(Key.D9)) buttons[8] = true;
+                inputs["wheel_buttons"] = buttons;
+
+                Console.WriteLine($"Keyboard - Steering: {inputs["steering"]}, Throttle: {inputs["throttle"]}, Brake: {inputs["brake"]}, Buttons: {string.Join(",", buttons)}");
             }
             else
             {
@@ -112,5 +160,43 @@ class Program
             await ws.SendAsync(data, WebSocketMessageType.Text, true, CancellationToken.None);
             await Task.Delay(50); // 20Hz
         }
+    }
+
+    static async Task ServeFile(HttpListenerContext context)
+    {
+        var request = context.Request;
+        var response = context.Response;
+
+        string filePath = request.Url.LocalPath.TrimStart('/');
+        if (string.IsNullOrEmpty(filePath)) filePath = "index.html";
+
+        string fullPath = Path.Combine("client-example", filePath);
+        if (!File.Exists(fullPath))
+        {
+            response.StatusCode = 404;
+            response.Close();
+            return;
+        }
+
+        string contentType = GetContentType(fullPath);
+        response.ContentType = contentType;
+
+        using (var fileStream = File.OpenRead(fullPath))
+        {
+            await fileStream.CopyToAsync(response.OutputStream);
+        }
+        response.Close();
+    }
+
+    static string GetContentType(string filePath)
+    {
+        string ext = Path.GetExtension(filePath).ToLower();
+        return ext switch
+        {
+            ".html" => "text/html",
+            ".css" => "text/css",
+            ".js" => "application/javascript",
+            _ => "text/plain"
+        };
     }
 }

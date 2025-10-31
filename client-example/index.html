@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simagic Input WebSocket Client</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        #status { color: green; }
+        #data { background: #f4f4f4; padding: 10px; border: 1px solid #ccc; white-space: pre-wrap; }
+        .input-display { margin: 10px 0; }
+    </style>
+</head>
+<body>
+    <h1>Simagic Input WebSocket Client</h1>
+    <div id="status">Connecting...</div>
+    <div class="input-display">
+        <h2>Steering</h2>
+        <div id="steering">0</div>
+    </div>
+    <div class="input-display">
+        <h2>Throttle</h2>
+        <div id="throttle">0</div>
+    </div>
+    <div class="input-display">
+        <h2>Brake</h2>
+        <div id="brake">0</div>
+    </div>
+    <div class="input-display">
+        <h2>Wheel Buttons</h2>
+        <div id="buttons">[]</div>
+    </div>
+    <div>
+        <h2>Raw JSON</h2>
+        <div id="data">No data received</div>
+    </div>
+
+    <script>
+        const ws = new WebSocket('ws://localhost:8080/');
+        const status = document.getElementById('status');
+        const dataDiv = document.getElementById('data');
+        const steeringDiv = document.getElementById('steering');
+        const throttleDiv = document.getElementById('throttle');
+        const brakeDiv = document.getElementById('brake');
+        const buttonsDiv = document.getElementById('buttons');
+
+        ws.onopen = () => {
+            status.textContent = 'Connected to WebSocket server';
+            status.style.color = 'green';
+        };
+
+        ws.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            dataDiv.textContent = JSON.stringify(data, null, 2);
+            steeringDiv.textContent = data.steering || 0;
+            throttleDiv.textContent = data.throttle || 0;
+            brakeDiv.textContent = data.brake || 0;
+            buttonsDiv.textContent = JSON.stringify(data.wheel_buttons || []);
+        };
+
+        ws.onclose = () => {
+            status.textContent = 'Disconnected from WebSocket server';
+            status.style.color = 'red';
+        };
+
+        ws.onerror = (error) => {
+            status.textContent = 'WebSocket error: ' + error;
+            status.style.color = 'red';
+        };
+    </script>
+</body>
+</html>
